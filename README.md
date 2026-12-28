@@ -19,7 +19,7 @@
 - Search YouTube videos inside the app and press "Load more videos" for more
 - Paste YouTube playlist links to play the first video or add the whole playlist to the queue
 - Support for YouTube, Vimeo, Google Drive video links, and direct video files
-- WhatsApp-style chat: replies, emoji picker, emoji sender, reactions with any emoji, a WhatsApp-style list of who reacted, and delete own message
+- WhatsApp-style chat: instant message delivery, replies, emoji picker, emoji sender, reactions with any emoji, a WhatsApp-style list of who reacted, file sharing (images and files up to 5 MB via paperclip, file picker, or paste), and delete own message
 - Every channel member gets their own distinct name, avatar ring, and reaction color, with colored role badges (creator, admin, member)
 - "Paste a link" in chat shows a small video preview before you send it
 - Search recommendations based on your last search, plus a "Find similar videos" button on a selected result
@@ -133,7 +133,7 @@ Turso remains the database and source of truth for users, channels, messages, qu
 
 3. Restart the dev server.
 
-If these variables are blank, the app falls back to polling automatically. Realtime events are trigger-only; clients refetch authoritative state from Turso after receiving them. Video reactions travel over Broadcast and are never saved to the database.
+If these variables are blank, the app falls back to polling automatically. With Supabase configured, chat messages, reactions, playback/seek state, queue changes, song feedback, and presence are delivered immediately over Supabase Broadcast; Turso remains the persistent source of truth and the database write runs in the background after the live update is sent. Video reactions travel over Broadcast and are never saved to the database.
 
 Existing Turso databases created before `loop_mode` was added are upgraded automatically on first use. To apply it manually, run:
 
@@ -184,7 +184,7 @@ Main tables:
 - `members` – user membership and role in a channel
 - `messages` – text, track, image, and file messages (with delete flag)
 - `message_reactions` – emoji reaction per user per message
-- `attachments` – legacy attachment rows (kept for older messages; new file uploads are disabled)
+- `attachments` – uploaded image and file message attachments
 - `channel_invites` – invite links
 - `playlists` and `tracks` – queue and track metadata
 - `presence` – who is watching/listening in a channel
