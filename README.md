@@ -35,7 +35,7 @@
 - Live floating video reactions inside the player (ephemeral, not stored in the database)
 - Persistent per-song ratings (1–5 stars) and emoji reactions for every channel member, synced in realtime
 - Presence indicator (who is watching or listening)
-- Invite links, live sync, queue, chat, members, and presence via Supabase Realtime Broadcast + Presence (with polling fallback)
+- Invite links, live sync, queue, chat, members, and presence via self-hosted Socket.IO (optional — works offline-safe with Turso alone)
 - Server-only Turso access: all database calls go through `/api/db`, privileged actions are role-checked on the server, and database credentials never reach the browser
 - Guest access and optional Google sign-in (Google token verified on the server)
 
@@ -50,7 +50,7 @@ and extends the realtime architecture and feature set:
 | --- | --- | --- |
 | Stack | React 18 Create React App (JavaScript) | Next.js 16 App Router, React 19, TypeScript |
 | Database | Supabase Postgres with RLS | Turso (SQLite / libSQL) behind server-only `/api/db` with server-side role checks |
-| Realtime model | Supabase Postgres Changes; clients refetch rows after a database write | Supabase Broadcast + Presence; optimistic full payloads are sent immediately and persistence reconciles afterwards, with polling fallback |
+| Realtime model | Supabase Postgres Changes; clients refetch rows after a database write | Self-hosted Socket.IO (`realtime-server/`) with JWT auth, dynamic `/admin` backend URL config, and offline-safe Turso-only mode |
 | Playback sync | YouTube only; play/pause/seek persisted first | YouTube, Vimeo, Google Drive, and direct video; play/pause/seek/track/loop broadcast immediately, direct-video `onSeeked`, 500 ms seek detection, 2 s viewer drift correction, visibility/focus/online resync |
 | Chat | Text, track, image (Supabase Storage), replies | Instant optimistic messages, replies, images, any file up to 5 MB (paperclip, file picker, or paste), emoji reactions with member details, delete, previews, pending/failed states, and dedupe |
 | Media | YouTube only | YouTube, Vimeo, Google Drive, direct video; no-API-key YouTube search with load more, playlist import, link previews, and recommendations |
@@ -105,8 +105,11 @@ limited to 5 MB each; use object storage if you need larger uploads.
    TURSO_DATABASE_URL = libsql://your-database-org.region.turso.io
    TURSO_AUTH_TOKEN = your-turso-auth-token
    NEXT_PUBLIC_GOOGLE_CLIENT_ID =
-   NEXT_PUBLIC_SUPABASE_URL =
-   NEXT_PUBLIC_SUPABASE_ANON_KEY =
+   REALTIME_JWT_SECRET =
+   INTERNAL_BROADCAST_SECRET =
+   REALTIME_PORT = 4001
+   REALTIME_INTERNAL_URL = http://127.0.0.1:4001
+   NEXT_PUBLIC_REALTIME_URL = http://localhost:4001
    NEXT_PUBLIC_SITE_URL = http://localhost:3000
    NEXT_PUBLIC_BASE_URL = http://localhost:3000
    NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION =
@@ -216,7 +219,8 @@ src/
   context/                   App state providers (auth, channels, chat, tracks, members)
   db/api.ts                  Browser-side helpers that call /api/db
   db/serverApi.ts            Server-only Turso queries, mapping, and role checks
-  helpers/realtime.ts        Supabase Broadcast + Presence wrapper and polling fallback
+  helpers/realtime.ts        Socket.IO client wrapper (dynamic /admin URL, offline-safe)
+  helpers/realtimeBroadcast.ts Server-side internal broadcast helper
   feature/                   Chat, files, reactions, player, song feedback, settings, and queue features
   helpers/                   Link parsing, member colors, site details, FAQ copy, and small helpers
   hooks/                     Custom React hooks
@@ -278,7 +282,7 @@ Open the 3-dot menu in the channel bar (or right-click the channel bar) to find 
 - Set `NEXT_PUBLIC_SITE_URL` and `NEXT_PUBLIC_BASE_URL` to your public site URL so invite links, canonical URL, sitemap, metadata, and the player origin are correct.
 - Add `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION` with the Google Search Console HTML tag code if you verify the site with a meta tag. You can also verify with DNS or a Google-hosted HTML file.
 - Add `NEXT_PUBLIC_GOOGLE_CLIENT_ID` if you want Google sign-in. Add your production URL to Google OAuth origins.
-- Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` to enable Supabase Realtime. Leave them blank to keep polling fallback.
+- Configure your self-hosted Socket.IO backend URL anytime at `/admin` (stored in Turso `app_settings`, no Vercel redeploy needed). Leave it blank to run frontend + Turso only.
 - For any Node.js host, run `npm run build` and then `npm run start`.
 - Turso credentials are server-only and never exposed to the browser. All database calls go through the server route `/api/db`; set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (never prefix them with `NEXT_PUBLIC_`).
 
