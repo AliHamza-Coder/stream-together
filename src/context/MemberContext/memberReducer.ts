@@ -27,7 +27,7 @@ const memberReducer = (state: any, { type, payload }: any) => {
     case "SET_CHANNEL_MEMBERS": {
       const next = { ...state };
       Object.keys(next).forEach((key) => {
-        if (next[key].channel_id === payload.channelId) {
+        if (Number(next[key].channel_id) === Number(payload.channelId)) {
           delete next[key];
         }
       });

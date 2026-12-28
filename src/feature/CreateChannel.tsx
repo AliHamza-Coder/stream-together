@@ -5,6 +5,7 @@ import Input from "components/Input";
 
 const CreateChannel = () => {
   const [channelName, setChannelName] = useState<any>("");
+  const [makeInviteAdmin, setMakeInviteAdmin] = useState(true);
   const { createChannel, status } = useChannel();
   const loading = status === "loading";
 
@@ -12,7 +13,7 @@ const CreateChannel = () => {
     e.preventDefault();
     const name = channelName.trim();
     if (!name || loading) return;
-    createChannel(name);
+    createChannel(name, makeInviteAdmin ? "admin" : "member");
   };
 
   return (
@@ -38,6 +39,15 @@ const CreateChannel = () => {
             Only people with the invite link can join. You will be the creator
             and admin of this channel.
           </p>
+          <label className="mt-3 flex cursor-pointer items-center gap-2 text-secondary">
+            <input
+              type="checkbox"
+              checked={makeInviteAdmin}
+              onChange={(e) => setMakeInviteAdmin(e.target.checked)}
+              className="h-4 w-4 rounded border-neutral-600 accent-cta"
+            />
+            <span>Make invited members admin</span>
+          </label>
         </div>
         <Button type="cta" loading={loading} disabled={!channelName.trim()}>
           {loading ? "Creating..." : "Create Channel"}

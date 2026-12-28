@@ -143,34 +143,47 @@ Google sign-in only verifies who you are. Your channels, messages, and queue dat
 
 If `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is empty, the Google button shows a small setup note.
 
-## Supabase Realtime (Optional)
+## Self-Hosted Realtime (Socket.IO + Cloudflare Tunnel)
 
-Turso remains the database and source of truth for users, channels, messages, queue, roles, and playback state. Supabase is used **only** for Realtime Broadcast + Presence, not Auth or Postgres.
+Turso remains the database and source of truth (`@libsql/client`, server-side only). Realtime sync, chat, queue, members, reactions, and presence run through the self-hosted Socket.IO server in `realtime-server/` (in-memory rooms, no Redis or Docker needed).
 
-1. Create a Supabase project and copy the Project URL and the publishable (or legacy anon public) key.
-2. Add both values to `.env`:
+### Local Development
 
-   ```env
-   NEXT_PUBLIC_SUPABASE_URL = https://your-project.supabase.co
-   NEXT_PUBLIC_SUPABASE_ANON_KEY = your-publishable-or-anon-key
+1. Fill `.env.local` (copy from `.env.example`):
+   - `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`
+   - `REALTIME_JWT_SECRET` (random 32+ byte secret)
+   - `INTERNAL_BROADCAST_SECRET` (random 32+ byte secret)
+   - `REALTIME_PORT=4001`
+   - `REALTIME_INTERNAL_URL=http://127.0.0.1:4001`
+   - `NEXT_PUBLIC_REALTIME_URL=http://localhost:4001`
+   - `NEXT_PUBLIC_SITE_URL=http://localhost:3000`
+   - `NEXT_PUBLIC_BASE_URL=http://localhost:3000`
+2. Start the realtime server and Next.js in separate terminals:
+   ```bash
+   bun run ws:dev
+   bun run dev
    ```
 
-3. Restart the dev server.
+### Laptop Production Setup (Nginx + Cloudflare Tunnel)
 
-If these variables are blank, the app falls back to polling automatically. With Supabase configured, chat messages, files, reactions, playback/seek state, queue changes, song feedback, and presence are delivered immediately over Supabase Broadcast; Turso remains the persistent source of truth and the database write runs in the background after the live update is sent. Video reactions travel over Broadcast and are never saved to the database.
+- Disable lid suspend / sleep on the laptop when plugged in.
+- Keep firewall ports closed (Cloudflare Tunnel needs no open inbound ports).
+- Configure Nginx using `deploy/nginx.conf.example` (proxies `/socket.io/`, `/health`, and `/internal/broadcast` to `127.0.0.1:4001` with WebSocket upgrade headers).
+- Configure Cloudflare Tunnel using `deploy/cloudflared-config.yml.example` to route `rt.yourdomain.com` to `http://127.0.0.1:8080` (or `http://127.0.0.1:4001` without Nginx).
+- Auto-start with PM2 using `deploy/ecosystem.config.cjs.example`.
+- Verify uptime at `https://rt.yourdomain.com/health`.
 
-Broadcast events:
+### Vercel Environment Variables
 
-- `message:new`, `message:update`, `message:reaction`, `message:delete`
-- `channel:update`, `channel:deleted`
-- `tracks:update`, `members:update`
-- `video:reaction`, `song:feedback`
-- Presence (`isListening`) for watching/listening indicators
-
-Receivers apply broadcast payloads directly (including temporary track IDs and
-pending attachments) instead of immediately refetching by ID. Database
-persistence sends one reconciliation update; large attachment data URLs are
-omitted from broadcasts and fetched by message ID instead.
+Set these in your Vercel project settings (match secrets with your laptop):
+- `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`
+- `REALTIME_JWT_SECRET`
+- `INTERNAL_BROADCAST_SECRET`
+- `REALTIME_INTERNAL_URL=https://rt.yourdomain.com`
+- `NEXT_PUBLIC_REALTIME_URL=https://rt.yourdomain.com`
+- `NEXT_PUBLIC_SITE_URL=https://your-app.vercel.app`
+- `NEXT_PUBLIC_BASE_URL=https://your-app.vercel.app`
+- Add your Vercel domain to `REALTIME_ALLOWED_ORIGINS` (or `NEXT_PUBLIC_SITE_URL`) on the laptop server for CORS.
 
 Existing Turso databases created before `loop_mode` was added are upgraded automatically on first use. To apply it manually, run:
 

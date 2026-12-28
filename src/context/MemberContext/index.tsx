@@ -136,11 +136,15 @@ export const MemberProvider = ({ children }: any) => {
 
   const subscribeUsersMember = () => {
     fetchUsersMember();
-    const intervalId = setInterval(
-      fetchUsersMember,
-      isRealtimeConfigured ? 8000 : 2000
-    );
-    return () => clearInterval(intervalId);
+    const refreshWhenOnline = () => {
+      if (!document.hidden) fetchUsersMember();
+    };
+    window.addEventListener("online", refreshWhenOnline);
+    window.addEventListener("focus", refreshWhenOnline);
+    return () => {
+      window.removeEventListener("online", refreshWhenOnline);
+      window.removeEventListener("focus", refreshWhenOnline);
+    };
   };
 
   const fetchChannelsMember = async (channelId) => {
@@ -172,10 +176,6 @@ export const MemberProvider = ({ children }: any) => {
       refreshTimer = setTimeout(poll, 80);
     };
     poll();
-    const intervalId = setInterval(
-      poll,
-      isRealtimeConfigured ? 15000 : 2000
-    );
     const unsubscribeRealtime =
       isRealtimeConfigured && userId
         ? subscribeRoom(channelId, userId, (event, payload) => {
@@ -196,7 +196,6 @@ export const MemberProvider = ({ children }: any) => {
         : () => {};
     return () => {
       cancelled = true;
-      clearInterval(intervalId);
       clearTimeout(refreshTimer);
       unsubscribeRealtime();
     };

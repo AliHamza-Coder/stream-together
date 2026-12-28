@@ -1,0 +1,28 @@
+// Example PM2 process config for your laptop.
+// Run with: pm2 start deploy/ecosystem.config.cjs && pm2 save && pm2 startup
+
+module.exports = {
+  apps: [
+    {
+      name: "stream-together-realtime",
+      script: "bun",
+      args: "run ws:start",
+      cwd: "/path/to/stream-together",
+      autorestart: true,
+      max_restarts: 10,
+      restart_delay: 2000,
+      env: {
+        NODE_ENV: "production",
+        REALTIME_PORT: "4001",
+        REALTIME_HOST: "127.0.0.1",
+      },
+    },
+    {
+      name: "stream-together-tunnel",
+      script: "cloudflared",
+      args: "tunnel run stream-together-rt",
+      autorestart: true,
+      restart_delay: 5000,
+    },
+  ],
+};

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import useAuth from "context/AuthContext";
 import useChannel from "context/ChannelContext";
 import useUser from "context/UserContext";
@@ -20,14 +20,21 @@ const ROLE_LABELS: Record<string, string> = {
 const ChannelMembers = () => {
   const { selectedChannel, channels } = useChannel();
   const { users } = useUser();
-  const { members } = useMember();
+  const { members, fetchChannelsMember } = useMember();
   const { userId: authUserId } = useAuth();
   const channel = channels[selectedChannel];
+
+  useEffect(() => {
+    if (selectedChannel) {
+      fetchChannelsMember(selectedChannel);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedChannel]);
 
   const renderMembers = () => {
     return Object.values<any>(members)
       .filter((member) => {
-        return member.channel_id === selectedChannel;
+        return Number(member.channel_id) === Number(selectedChannel);
       })
       .sort((a, b) => Number(a.id) - Number(b.id))
       .map(({ user_id, role }, index) => {

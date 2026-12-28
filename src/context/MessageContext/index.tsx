@@ -32,6 +32,7 @@ export const MessageProvider = ({ children }: any) => {
   const [track, setTrack] = useState<any>(null);
   const [hasNext, setHasNext] = useState(false);
   const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const conversionContainerElement = useRef<any>(null);
   const messageInputRef = useRef<any>(null);
   const { users } = useUser();
@@ -110,10 +111,6 @@ export const MessageProvider = ({ children }: any) => {
     const tick = () => {
       if (!cancelled) pollMessagesChannel(channelId, () => cancelled);
     };
-    const intervalId = setInterval(
-      tick,
-      isRealtimeConfigured ? 15000 : 1500
-    );
 
     const loadMessageFallback = async (messageId) => {
       if (!messageId) return;
@@ -128,9 +125,15 @@ export const MessageProvider = ({ children }: any) => {
         }
         dispatch({ type: "INSERT_MESSAGE", payload: full });
       } catch (error) {
-        // The slow fallback poll will reconcile missed updates.
+        // Will reconcile on reconnect.
       }
     };
+
+    const refreshWhenOnline = () => {
+      if (!document.hidden && !cancelled) tick();
+    };
+    window.addEventListener("online", refreshWhenOnline);
+    document.addEventListener("visibilitychange", refreshWhenOnline);
 
     const unsubscribeRealtime =
       isRealtimeConfigured && userId
@@ -138,7 +141,7 @@ export const MessageProvider = ({ children }: any) => {
             if (cancelled) return;
             if (event === "__connected") {
               clearTimeout(connectPollId);
-              connectPollId = setTimeout(tick, 5000);
+              connectPollId = setTimeout(tick, 300);
               return;
             }
             if (event === "message:new") {
@@ -174,7 +177,7 @@ export const MessageProvider = ({ children }: any) => {
               }
               if (payload?.failed && payload?.clientId) {
                 dispatch({
-                  type: "MARK_MESSAGE_FAILED",
+                  type: "REMOVE_MESSAGE_BY_CLIENT_ID",
                   payload: { channelId, clientId: payload.clientId },
                 });
                 return;
@@ -234,8 +237,9 @@ export const MessageProvider = ({ children }: any) => {
 
     return () => {
       cancelled = true;
-      clearInterval(intervalId);
       clearTimeout(connectPollId);
+      window.removeEventListener("online", refreshWhenOnline);
+      document.removeEventListener("visibilitychange", refreshWhenOnline);
       unsubscribeRealtime();
     };
   };
@@ -410,9 +414,10 @@ export const MessageProvider = ({ children }: any) => {
       });
     }, 0);
 
-    // Deliver to every member immediately over Supabase Broadcast. Database
+    // Deliver to every member immediately over Socket.IO Realtime. Database
     // persistence and attachment encoding happen afterwards and reconcile via
     // a single message:update event.
+    setSendError(null);
     sendRoomEvent(channelId, userId, "message:new", {
       message: {
         ...baseMessage,
@@ -463,11 +468,12 @@ export const MessageProvider = ({ children }: any) => {
           clientId: client_id,
           ...(attachmentsTooLargeForBroadcast ? {} : { message: persisted }),
         });
-      } catch (error) {
+      } catch (error: any) {
         // eslint-disable-next-line no-console
         console.error("Failed to send message", error);
+        setSendError(error?.message || "Failed to send message");
         dispatch({
-          type: "MARK_MESSAGE_FAILED",
+          type: "REMOVE_MESSAGE_BY_CLIENT_ID",
           payload: { channelId, clientId: client_id },
         });
         sendRoomEvent(channelId, userId, "message:update", {
@@ -495,6 +501,8 @@ export const MessageProvider = ({ children }: any) => {
     hasNext,
     hasUnreadMessages,
     setHasUnreadMessages,
+    sendError,
+    setSendError,
     messageInputRef,
   };
   return (

@@ -57,14 +57,10 @@ export const TrackProvider = ({ children }: any) => {
       refreshTimer = setTimeout(poll, 80);
     };
     poll();
-    const intervalId = setInterval(
-      poll,
-      isRealtimeConfigured ? 15000 : 1500
-    );
     const unsubscribeRealtime =
       isRealtimeConfigured && userId
         ? subscribeRoom(channelId, userId, (event, payload) => {
-            if (event === "channel:update") {
+            if (event === "channel:update" || event === "track_change") {
               if (payload?.track) {
                 setTracks(channelId, payload.track);
               }
@@ -83,7 +79,6 @@ export const TrackProvider = ({ children }: any) => {
         : () => {};
     return () => {
       cancelled = true;
-      clearInterval(intervalId);
       clearTimeout(refreshTimer);
       unsubscribeRealtime();
     };
@@ -100,6 +95,12 @@ export const TrackProvider = ({ children }: any) => {
         setTracks(selectedChannel, result.track);
       }
       if (result?.changed) {
+        sendRoomEvent(selectedChannel, userId, "track_change", {
+          channelId: selectedChannel,
+          channel: result.channel || null,
+          track: result.track || null,
+          server_now: result.channel?.server_now || null,
+        });
         sendRoomEvent(selectedChannel, userId, "channel:update", {
           channelId: selectedChannel,
           channel: result.channel || null,

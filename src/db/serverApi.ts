@@ -36,6 +36,21 @@ const ensureLoopModeColumn = async () => {
   await loopModeSchemaPromise;
 };
 
+let inviteRoleSchemaPromise: Promise<any> | null = null;
+const ensureInviteDefaultRoleColumn = async () => {
+  if (!inviteRoleSchemaPromise) {
+    inviteRoleSchemaPromise = run(
+      "ALTER TABLE channels ADD COLUMN invite_default_role TEXT NOT NULL DEFAULT 'member'"
+    ).catch((error) => {
+      const message = String(error?.message || error || "");
+      if (!/duplicate column|already exists/i.test(message)) {
+        inviteRoleSchemaPromise = null;
+      }
+    });
+  }
+  await inviteRoleSchemaPromise;
+};
+
 const isControllerRole = (role) => role === "creator" || role === "admin";
 
 const getMemberRole = async (channelId, userId) => {
@@ -140,16 +155,30 @@ const mapChannel = (row) =>
         duration: row.duration === null ? null : Number(row.duration),
         start_at: row.start_at,
         track_id: row.track_id === null ? null : Number(row.track_id),
+        current_track: row.current_track ?? null,
         playlist_id: row.playlist_id === null ? null : Number(row.playlist_id),
         loop_mode: ["off", "one", "all"].includes(row.loop_mode)
           ? row.loop_mode
           : "off",
+        invite_default_role:
+          row.invite_default_role === "admin" ? "admin" : "member",
+        server_now: new Date().toISOString(),
       }
     : null;
 
 /* ------------------------------ USERS / AUTH ------------------------------ */
 
 export const createUser = async ({ id, name, avatar }) => {
+  const existingUser = await get("SELECT * FROM users WHERE id = ?", [id]);
+  if (existingUser) {
+    return {
+      status: "success",
+      username: existingUser.username,
+      id: existingUser.id,
+      name: existingUser.name,
+      avatar: existingUser.avatar || "",
+    };
+  }
   const countRow = await get("SELECT COUNT(*) AS c FROM users");
   let number = Number(countRow?.c || 0) + 1001;
   const slug = name.toLowerCase().replace(/\s+/g, "-");
@@ -208,11 +237,18 @@ export const getChannelFull = async (channelId) => {
   };
 };
 
-export const createChannel = async ({ name, url, userId }) => {
+export const createChannel = async ({
+  name,
+  url,
+  userId,
+  inviteDefaultRole = "member",
+}) => {
   await ensureLoopModeColumn();
+  await ensureInviteDefaultRoleColumn();
+  const safeInviteRole = inviteDefaultRole === "admin" ? "admin" : "member";
   const channelResult = await run(
-    "INSERT INTO channels (created_at, name, is_playing, position) VALUES (?, ?, 0, 0)",
-    [now(), name]
+    "INSERT INTO channels (created_at, name, is_playing, position, invite_default_role) VALUES (?, ?, 0, 0, ?)",
+    [now(), name, safeInviteRole]
   );
   const channelId = Number(channelResult.lastInsertRowid);
 
@@ -311,16 +347,19 @@ export const updateChannelPlayback = async (
     sets.push("loop_mode = ?");
     args.push(mode);
   }
+  if ("invite_default_role" in fields) {
+    await ensureInviteDefaultRoleColumn();
+    const role = fields.invite_default_role === "admin" ? "admin" : "member";
+    sets.push("invite_default_role = ?");
+    args.push(role);
+  }
 
   const changedPlayback =
     ("position" in fields && fields.position !== current.position) ||
     ("is_playing" in fields &&
       Boolean(fields.is_playing) !== toBool(current.is_playing));
 
-  if (typeof fields.start_at === "string" && fields.start_at) {
-    sets.push("start_at = ?");
-    args.push(fields.start_at);
-  } else if (changedPlayback) {
+  if (changedPlayback || fields.force_start_at) {
     sets.push("start_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
   }
 
@@ -471,6 +510,7 @@ export const addMember = async ({ username, channelId, actorId }) => {
 };
 
 export const addMemberWithInvite = async ({ link, userId }) => {
+  await ensureInviteDefaultRoleColumn();
   const invite = await get("SELECT * FROM channel_invites WHERE url = ?", [
     link,
   ]);
@@ -482,9 +522,15 @@ export const addMemberWithInvite = async ({ link, userId }) => {
     [userId, invite.channel_id]
   );
   if (!existing) {
+    const channelRow = await get(
+      "SELECT invite_default_role FROM channels WHERE id = ?",
+      [invite.channel_id]
+    );
+    const defaultRole =
+      channelRow?.invite_default_role === "admin" ? "admin" : "member";
     await run(
-      "INSERT INTO members (created_at, user_id, channel_id, role) VALUES (?, ?, ?, 'member')",
-      [now(), userId, invite.channel_id]
+      "INSERT INTO members (created_at, user_id, channel_id, role) VALUES (?, ?, ?, ?)",
+      [now(), userId, invite.channel_id, defaultRole]
     );
   }
   const channel = await getChannelFull(Number(invite.channel_id));

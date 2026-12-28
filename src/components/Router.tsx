@@ -22,7 +22,10 @@ const Router = () => {
     if (userId) {
       fetchUser(userId);
     } else if (userId === "") {
-      setPage("landing");
+      const hasInvite =
+        typeof window !== "undefined" &&
+        Boolean(new URLSearchParams(window.location.search).get("invite"));
+      setPage(hasInvite ? "signup" : "landing");
     }
   }, [userId]);
 

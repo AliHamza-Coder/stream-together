@@ -18,12 +18,14 @@ const MemberSettings = ({ userId }: any) => {
   const { role: userRole } =
     Object.values<any>(members).find(
       (member) =>
-        member.user_id === userId && member.channel_id === selectedChannel
+        member.user_id === userId &&
+        Number(member.channel_id) === Number(selectedChannel)
     ) || {};
   const { role: authUserRole } =
     Object.values<any>(members).find(
       (member) =>
-        member.user_id === authUserId && member.channel_id === selectedChannel
+        member.user_id === authUserId &&
+        Number(member.channel_id) === Number(selectedChannel)
     ) || {};
 
   const rolesRules = { creator: 3, admin: 2, member: 1 };

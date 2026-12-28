@@ -6,7 +6,6 @@
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@libsql/client": "^0.18.0",
-    "@supabase/supabase-js": "^2.121.0",
     "@tanstack/react-query": "^5.108.11",
     "@uidotdev/usehooks": "^2.4.1",
     "nanoid": "^5.0.7",
@@ -17,6 +16,8 @@
     "react-icons": "^5.4.0",
     "react-youtube": "^10.1.0",
     "server-only": "^0.0.1",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
     "tailwind-override": "^0.6.1",
     "use-debounce": "^10.0.3",
     "uuid": "^9.0.1"
@@ -24,7 +25,10 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "ws:dev": "bun --watch realtime-server/src/index.ts",
+    "ws:start": "bun realtime-server/src/index.ts",
+    "ws:typecheck": "bunx tsc --noEmit -p realtime-server/tsconfig.json"
   },
   "engines": {
     "node": ">=20.9.0"

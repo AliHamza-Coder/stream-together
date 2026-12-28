@@ -1,0 +1,21 @@
+# Example Cloudflare Tunnel config (~/.cloudflared/config.yml)
+# Create tunnel first:
+#   cloudflared tunnel login
+#   cloudflared tunnel create stream-together-rt
+#   cloudflared tunnel route dns stream-together-rt rt.yourdomain.com
+
+tunnel: YOUR_TUNNEL_UUID
+credentials-file: /home/YOUR_USER/.cloudflared/YOUR_TUNNEL_UUID.json
+
+ingress:
+  # Route through local Nginx (recommended):
+  - hostname: rt.yourdomain.com
+    service: http://127.0.0.1:8080
+    originRequest:
+      noTLSVerify: false
+
+  # Alternative without Nginx (direct to Socket.IO):
+  # - hostname: rt.yourdomain.com
+  #   service: http://127.0.0.1:4001
+
+  - service: http_status:404

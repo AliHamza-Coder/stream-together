@@ -39,6 +39,7 @@ import {
   setSongRating,
   setSongReaction,
 } from "../../../src/db/serverApi";
+import { publishInternalBroadcast } from "../../../src/helpers/realtimeBroadcast";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -114,6 +115,35 @@ export async function POST(request: Request) {
   const args = Array.isArray(body?.args) ? body.args : [];
   try {
     const data = await handler(...args);
+    // Notify the self-hosted realtime server for authoritative state updates
+    // when REALTIME_INTERNAL_URL + INTERNAL_BROADCAST_SECRET are configured.
+    if (action === "updateChannelPlayback" && data?.id) {
+      publishInternalBroadcast(`room:${data.id}`, "channel_state", {
+        channelId: data.id,
+        channel: data,
+        server_now: data.server_now,
+      });
+    } else if (action === "playTrack" && data?.channel?.id) {
+      publishInternalBroadcast(`room:${data.channel.id}`, "track_change", {
+        channelId: data.channel.id,
+        channel: data.channel,
+        track: data.track || null,
+        server_now: data.channel.server_now,
+      });
+    } else if (action === "playNextTrack" && data?.changed && data?.channel?.id) {
+      publishInternalBroadcast(`room:${data.channel.id}`, "track_change", {
+        channelId: data.channel.id,
+        channel: data.channel,
+        track: data.track || null,
+        server_now: data.channel.server_now,
+      });
+    } else if (action === "playQueuedTrack" && data?.id) {
+      publishInternalBroadcast(`room:${data.id}`, "track_change", {
+        channelId: data.id,
+        channel: data,
+        server_now: data.server_now,
+      });
+    }
     return Response.json({ data: data ?? null });
   } catch (error) {
     return Response.json(
