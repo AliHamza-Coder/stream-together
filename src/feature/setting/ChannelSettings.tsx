@@ -34,11 +34,13 @@ const ChannelSettings = () => {
         </p>
         <p className="mt-1">
           <span className="font-semibold text-secondary">Admins</span> can
-          control playback, manage the queue and remove regular members.
+          control playback, search and queue videos, edit the channel name,
+          invite members, and remove regular members.
         </p>
         <p className="mt-1">
           <span className="font-semibold text-secondary">Members</span> can
-          chat, react to videos, and request videos in chat.
+          chat, react to messages and videos, rate and react to the current
+          song, and request videos in chat.
         </p>
       </div>
       <ChannelMembers />

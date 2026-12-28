@@ -36,15 +36,19 @@ export default function QueueList() {
   const playingTrack = tracks[selectedChannel]?.[channel.track_id];
 
   useEffect(() => {
-    if (!playingTrack || playingTrack.metadata?.title) return;
+    if (!playingTrack || playingTrack.metadata?.title || !canControl) return;
     const data = player.current?.getVideoData?.();
     if (data?.title) {
-      updateTrackMetadata(playingTrack.id, {
-        ...playingTrack.metadata,
-        title: data.title,
-      }).catch(() => {});
+      updateTrackMetadata(
+        playingTrack.id,
+        {
+          ...playingTrack.metadata,
+          title: data.title,
+        },
+        userId
+      ).catch(() => {});
     }
-  }, [playingTrack, player]);
+  }, [playingTrack, player, canControl, userId]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {

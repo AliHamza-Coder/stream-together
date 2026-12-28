@@ -5,6 +5,7 @@ import useChannel from "context/ChannelContext";
 import useMember from "context/MemberContext";
 import useAuth from "context/AuthContext";
 import Player from "./Player";
+import SongFeedback from "./SongFeedback";
 import { BiMessageDetail, BiX } from "react-icons/bi";
 import QueueList from "./QueueList";
 
@@ -58,6 +59,7 @@ const MusicSettings = () => {
         </div>
       </div>
       <Player />
+      <SongFeedback />
       <div className="flex items-center gap-2 border-b border-neutral-700 px-4 sm:px-5 py-2 text-xs">
         <span className="font-semibold uppercase tracking-wide text-neutral-500">
           Loop

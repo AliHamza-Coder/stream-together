@@ -32,6 +32,7 @@
 - Shared queue with drag-to-reorder and "Up Next" list (creator/admin controls)
 - Loop playback modes: **Off** (stop after the last video), **One** (repeat the current song/video), and **All** (loop the whole queue/playlist)
 - Live floating video reactions inside the player (ephemeral, not stored in the database)
+- Persistent per-song ratings (1–5 stars) and emoji reactions for every channel member, synced in realtime
 - Presence indicator (who is watching or listening)
 - Invite links, live sync, queue, chat, members, and presence via Supabase Realtime Broadcast + Presence (with polling fallback)
 - Guest access and optional Google sign-in
@@ -77,8 +78,8 @@
 4. Copy `.env.example` to `.env` and fill in the values:
 
    ```env
-   NEXT_PUBLIC_TURSO_DATABASE_URL = libsql://your-database-org.region.turso.io
-   NEXT_PUBLIC_TURSO_AUTH_TOKEN = your-turso-auth-token
+   TURSO_DATABASE_URL = libsql://your-database-org.region.turso.io
+   TURSO_AUTH_TOKEN = your-turso-auth-token
    NEXT_PUBLIC_GOOGLE_CLIENT_ID =
    NEXT_PUBLIC_SUPABASE_URL =
    NEXT_PUBLIC_SUPABASE_ANON_KEY =
@@ -86,6 +87,8 @@
    NEXT_PUBLIC_BASE_URL = http://localhost:3000
    NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION =
    ```
+
+   > `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` are server-only secrets. Never add `NEXT_PUBLIC_` to them.
 
 5. Start the app:
 
@@ -185,6 +188,7 @@ Main tables:
 - `channel_invites` – invite links
 - `playlists` and `tracks` – queue and track metadata
 - `presence` – who is watching/listening in a channel
+- `song_feedback` – one 1–5 star rating and one emoji reaction per member per song
 
 ## Video Search and Streaming Links
 
@@ -210,8 +214,8 @@ Some YouTube videos block embedding or need a sign-in (age restricted, region lo
 New members join with the **member** role. The creator can promote a member to admin from channel settings.
 
 - **Creator:** Full control: playback and loop mode, queue, edit channel name, invite and add members, promote or demote admins, remove members, delete the channel. The creator cannot be removed.
-- **Admin:** Control playback and loop mode, manage the queue, edit the channel name, invite and add members, and remove regular members. Admins cannot change roles or delete the channel.
-- **Member:** Chat, react to messages and videos, reply, request videos in chat, and leave the channel. Members cannot control playback, manage the queue, edit or delete the channel, or change roles.
+- **Admin:** Control playback and loop mode, search and queue videos, manage the queue, edit the channel name, invite and add members, and remove regular members. Admins cannot change roles or delete the channel.
+- **Member:** Chat, react to messages and videos, rate and react to the current song, reply, request videos in chat, and leave the channel. Members cannot control playback, manage the queue, edit or delete the channel, or change roles.
 
 Open the 3-dot menu in the channel bar (or right-click the channel bar) to find search, edit/info, delete, and leave options.
 
@@ -223,7 +227,7 @@ Open the 3-dot menu in the channel bar (or right-click the channel bar) to find 
 - Add `NEXT_PUBLIC_GOOGLE_CLIENT_ID` if you want Google sign-in. Add your production URL to Google OAuth origins.
 - Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` to enable Supabase Realtime. Leave them blank to keep polling fallback.
 - For any Node.js host, run `npm run build` and then `npm run start`.
-- The Turso token is used from the browser, so it is visible in the frontend code. For a public app, add a small backend between the browser and Turso later to keep the token private.
+- Turso credentials are server-only and never exposed to the browser. All database calls go through the server route `/api/db`; set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (never prefix them with `NEXT_PUBLIC_`).
 
 ## SEO and Google Search Console
 

@@ -15,6 +15,7 @@ const ROOM_EVENTS = [
   "tracks:update",
   "members:update",
   "video:reaction",
+  "song:feedback",
 ];
 
 type RoomListener = (event: string, payload: any) => void;

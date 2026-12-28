@@ -76,8 +76,8 @@ export async function POST(request) {
       payload = { ...tokenPayload, ...profile };
     }
 
-    const url = process.env.NEXT_PUBLIC_TURSO_DATABASE_URL;
-    const authToken = process.env.NEXT_PUBLIC_TURSO_AUTH_TOKEN;
+    const url = process.env.TURSO_DATABASE_URL;
+    const authToken = process.env.TURSO_AUTH_TOKEN;
     if (!url || !authToken) {
       return Response.json(
         { error: "Database is not configured" },
