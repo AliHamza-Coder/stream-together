@@ -16,12 +16,22 @@ import {
 import QueueListItem from "./QueueListItem";
 import { useEffect, useState } from "react";
 import { moveTrack, updateTrackMetadata } from "db/api";
+import useAuth from "context/AuthContext";
+import useMember from "context/MemberContext";
+import { sendRoomEvent } from "helpers/realtime";
 
 export default function QueueList() {
   const { tracks } = useTrack();
   const { selectedChannel, channels, player } = useChannel();
+  const { userId } = useAuth();
+  const { members } = useMember();
   const [activeId, setActiveId] = useState<any>("");
   const channel = channels[selectedChannel];
+  const role =
+    Object.values<any>(members).find(
+      (member) => member.user_id === userId && member.channel_id === selectedChannel
+    )?.role || "member";
+  const canControl = role === "creator" || role === "admin";
   const channelTracks = Object.values<any>(tracks[selectedChannel] || {});
   const playingTrack = tracks[selectedChannel]?.[channel.track_id];
 
@@ -58,9 +68,21 @@ export default function QueueList() {
   const handleDragEnd = async (e) => {
     setActiveId("");
 
-    if (e.over?.id) {
+    if (canControl && e.over?.id) {
       const { position } = tracks[selectedChannel][e.over.id];
-      await moveTrack({ trackId: e.active.id, newPosition: position });
+      try {
+        await moveTrack({
+          trackId: e.active.id,
+          newPosition: position,
+          actorId: userId,
+        });
+        sendRoomEvent(selectedChannel, userId, "tracks:update", {
+          channelId: selectedChannel,
+        });
+      } catch (error) {
+        // eslint-disable-next-line no-console
+        console.error("Failed to reorder queue", error);
+      }
     }
   };
 

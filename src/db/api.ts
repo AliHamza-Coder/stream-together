@@ -19,6 +19,41 @@ const all = async (sql, args = []) => plainRows(await db.execute({ sql, args }))
 const get = async (sql, args = []) => (await all(sql, args))[0] || null;
 const run = (sql, args = []) => db.execute({ sql, args });
 
+let loopModeSchemaPromise: Promise<any> | null = null;
+const ensureLoopModeColumn = async () => {
+  if (!loopModeSchemaPromise) {
+    loopModeSchemaPromise = run(
+      "ALTER TABLE channels ADD COLUMN loop_mode TEXT NOT NULL DEFAULT 'off'"
+    ).catch((error) => {
+      const message = String(error?.message || error || "");
+      if (!/duplicate column|already exists/i.test(message)) {
+        // Allow a retry on the next call if the database was temporarily unreachable.
+        loopModeSchemaPromise = null;
+      }
+    });
+  }
+  await loopModeSchemaPromise;
+};
+
+const isControllerRole = (role) => role === "creator" || role === "admin";
+
+const getMemberRole = async (channelId, userId) => {
+  if (!channelId || !userId) return null;
+  const row = await get(
+    "SELECT role FROM members WHERE channel_id = ? AND user_id = ?",
+    [channelId, userId]
+  );
+  return row?.role || null;
+};
+
+const assertCanManage = async (channelId, userId, message) => {
+  const role = await getMemberRole(channelId, userId);
+  if (!isControllerRole(role)) {
+    throw new Error(message || "Only channel creators and admins can do that");
+  }
+  return role;
+};
+
 const parseJson = (value, fallback = null) => {
   if (value === null || value === undefined) return fallback;
   if (typeof value === "object") return value;
@@ -68,6 +103,9 @@ const mapChannel = (row) =>
         start_at: row.start_at,
         track_id: row.track_id === null ? null : Number(row.track_id),
         playlist_id: row.playlist_id === null ? null : Number(row.playlist_id),
+        loop_mode: ["off", "one", "all"].includes(row.loop_mode)
+          ? row.loop_mode
+          : "off",
       }
     : null;
 
@@ -103,6 +141,7 @@ export const fetchUser = async (userId) => {
 /* -------------------------------- CHANNELS -------------------------------- */
 
 export const getChannelFull = async (channelId) => {
+  await ensureLoopModeColumn();
   const channelRow = await get("SELECT * FROM channels WHERE id = ?", [
     channelId,
   ]);
@@ -132,6 +171,7 @@ export const getChannelFull = async (channelId) => {
 };
 
 export const createChannel = async ({ name, url, userId }) => {
+  await ensureLoopModeColumn();
   const channelResult = await run(
     "INSERT INTO channels (created_at, name, is_playing, position) VALUES (?, ?, 0, 0)",
     [now(), name]
@@ -181,13 +221,32 @@ export const createChannel = async ({ name, url, userId }) => {
   return { channels: channel, channel_invites: invite ? [invite] : [] };
 };
 
-export const updateChannelName = async (channelId, name) => {
+export const updateChannelName = async (channelId, name, actorId = null) => {
+  if (actorId) {
+    await assertCanManage(
+      channelId,
+      actorId,
+      "Only channel creators and admins can edit the channel"
+    );
+  }
   await run("UPDATE channels SET name = ? WHERE id = ?", [name, channelId]);
 };
 
-export const updateChannelPlayback = async (channelId, fields) => {
+export const updateChannelPlayback = async (
+  channelId,
+  fields,
+  actorId = null
+) => {
+  await ensureLoopModeColumn();
+  if (actorId) {
+    await assertCanManage(
+      channelId,
+      actorId,
+      "Only channel creators and admins can control playback"
+    );
+  }
   const current = await get("SELECT * FROM channels WHERE id = ?", [channelId]);
-  if (!current) return;
+  if (!current) return null;
 
   const sets = [];
   const args = [];
@@ -211,6 +270,13 @@ export const updateChannelPlayback = async (channelId, fields) => {
     sets.push("playlist_id = ?");
     args.push(fields.playlist_id ?? null);
   }
+  if ("loop_mode" in fields) {
+    const mode = ["off", "one", "all"].includes(fields.loop_mode)
+      ? fields.loop_mode
+      : "off";
+    sets.push("loop_mode = ?");
+    args.push(mode);
+  }
 
   const changedPlayback =
     ("position" in fields && fields.position !== current.position) ||
@@ -218,13 +284,19 @@ export const updateChannelPlayback = async (channelId, fields) => {
       Boolean(fields.is_playing) !== toBool(current.is_playing));
 
   if (changedPlayback) {
-    sets.push("start_at = ?");
-    args.push(now());
+    sets.push("start_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
   }
 
-  if (!sets.length) return;
+  if (!sets.length) return null;
   args.push(channelId);
-  await run(`UPDATE channels SET ${sets.join(", ")} WHERE id = ?`, args);
+  const result = await run(
+    `UPDATE channels SET ${sets.join(", ")} WHERE id = ? RETURNING *`,
+    args
+  );
+  const row =
+    plainRows(result)[0] ||
+    (await get("SELECT * FROM channels WHERE id = ?", [channelId]));
+  return mapChannel(row);
 };
 
 export const deleteChannel = async (channelId, userId = null) => {
@@ -233,8 +305,8 @@ export const deleteChannel = async (channelId, userId = null) => {
       "SELECT role FROM members WHERE channel_id = ? AND user_id = ?",
       [channelId, userId]
     );
-    if (!member || !["creator", "admin"].includes(member.role)) {
-      throw new Error("Only channel admins can delete this channel");
+    if (!member || member.role !== "creator") {
+      throw new Error("Only the channel creator can delete this channel");
     }
   }
   await run(
@@ -273,6 +345,11 @@ export const playTrack = async ({
   channelId,
   userId,
 }) => {
+  await assertCanManage(
+    channelId,
+    userId,
+    "Only channel creators and admins can control playback"
+  );
   const insertPosition = Number(position) + 1;
   await run(
     "UPDATE tracks SET position = position + 1 WHERE playlist_id = ? AND position >= ?",
@@ -290,11 +367,19 @@ export const playTrack = async ({
     ]
   );
   const newTrackId = Number(inserted.lastInsertRowid);
-  await run(
-    "UPDATE channels SET track_id = ?, playlist_id = ?, position = 0, start_at = ? WHERE id = ?",
-    [newTrackId, playlistId, now(), channelId]
+  const result = await run(
+    "UPDATE channels SET track_id = ?, playlist_id = ?, position = 0, start_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? RETURNING *",
+    [newTrackId, playlistId, channelId]
   );
-  return newTrackId;
+  const channelRow =
+    plainRows(result)[0] ||
+    (await get("SELECT * FROM channels WHERE id = ?", [channelId]));
+  const trackRow = await get("SELECT * FROM tracks WHERE id = ?", [newTrackId]);
+  return {
+    trackId: newTrackId,
+    track: mapTrack(trackRow),
+    channel: mapChannel(channelRow),
+  };
 };
 
 export const updateTrackMetadata = async (trackId, metadata) => {
@@ -354,6 +439,9 @@ export const addMemberWithInvite = async ({ link, userId }) => {
 };
 
 export const changeMemberRole = async ({ userId, role, channelId, actorId }) => {
+  if (!["admin", "member"].includes(role)) {
+    throw new Error("Role must be admin or member");
+  }
   if (actorId) {
     const actor = await get(
       "SELECT role FROM members WHERE channel_id = ? AND user_id = ?",
@@ -363,6 +451,14 @@ export const changeMemberRole = async ({ userId, role, channelId, actorId }) => 
       throw new Error("Only the channel creator can change roles");
     }
   }
+  const target = await get(
+    "SELECT role FROM members WHERE channel_id = ? AND user_id = ?",
+    [channelId, userId]
+  );
+  if (!target) throw new Error("Member not found");
+  if (target.role === "creator") {
+    throw new Error("The channel creator role cannot be changed");
+  }
   await run("UPDATE members SET role = ? WHERE user_id = ? AND channel_id = ?", [
     role,
     userId,
@@ -371,19 +467,23 @@ export const changeMemberRole = async ({ userId, role, channelId, actorId }) => 
 };
 
 export const removeMember = async ({ userId, channelId, actorId }) => {
+  const target = await get(
+    "SELECT role FROM members WHERE channel_id = ? AND user_id = ?",
+    [channelId, userId]
+  );
+  if (!target) return;
+  if (target.role === "creator") {
+    throw new Error("The channel creator cannot be removed");
+  }
   if (actorId && actorId !== userId) {
     const actor = await get(
       "SELECT role FROM members WHERE channel_id = ? AND user_id = ?",
       [channelId, actorId]
     );
-    const target = await get(
-      "SELECT role FROM members WHERE channel_id = ? AND user_id = ?",
-      [channelId, userId]
-    );
     if (!actor || !["creator", "admin"].includes(actor.role)) {
       throw new Error("Only channel admins can remove members");
     }
-    if (actor.role === "admin" && target?.role !== "member") {
+    if (actor.role === "admin" && target.role !== "member") {
       throw new Error("Admins can only remove members");
     }
   }
@@ -398,10 +498,12 @@ export const removeMember = async ({ userId, channelId, actorId }) => {
 };
 
 export const fetchUsersMember = async (userId) => {
+  await ensureLoopModeColumn();
   const rows = await all(
     `SELECT m.id, m.role, m.user_id, m.channel_id,
             c.created_at AS channel_created_at, c.name AS channel_name,
-            c.is_playing, c.position, c.duration, c.start_at, c.track_id, c.playlist_id
+            c.is_playing, c.position, c.duration, c.start_at, c.track_id,
+            c.playlist_id, c.loop_mode
      FROM members m JOIN channels c ON c.id = m.channel_id
      WHERE m.user_id = ?`,
     [userId]
@@ -421,6 +523,9 @@ export const fetchUsersMember = async (userId) => {
       start_at: row.start_at,
       track_id: row.track_id ?? null,
       playlist_id: row.playlist_id ?? null,
+      loop_mode: ["off", "one", "all"].includes(row.loop_mode)
+        ? row.loop_mode
+        : "off",
     },
   }));
 };
@@ -688,9 +793,8 @@ export const insertMessage = async ({
   replyId,
 }) => {
   const result = await run(
-    "INSERT INTO messages (created_at, channel_id, user_id, content, client_id, reply_id, message_type) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO messages (created_at, channel_id, user_id, content, client_id, reply_id, message_type) VALUES (strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?, ?, ?, ?, ?, ?)",
     [
-      now(),
       channelId,
       userId,
       JSON.stringify(content || {}),
@@ -735,6 +839,17 @@ export const queueTrack = async ({
   playlistId,
   userId,
 }) => {
+  const playlist = await get(
+    "SELECT channel_id FROM playlists WHERE id = ?",
+    [playlistId]
+  );
+  if (playlist) {
+    await assertCanManage(
+      playlist.channel_id,
+      userId,
+      "Only channel creators and admins can manage the queue"
+    );
+  }
   const maxRow = await get(
     "SELECT COALESCE(MAX(position), 0) AS m FROM tracks WHERE playlist_id = ?",
     [playlistId]
@@ -757,7 +872,24 @@ export const queueTrack = async ({
   return mapTrack(row);
 };
 
-export const deleteTrackFromQueue = async ({ trackId, playlistId }) => {
+export const deleteTrackFromQueue = async ({
+  trackId,
+  playlistId,
+  actorId = null,
+}) => {
+  if (actorId) {
+    const playlist = await get(
+      "SELECT channel_id FROM playlists WHERE id = ?",
+      [playlistId]
+    );
+    if (playlist) {
+      await assertCanManage(
+        playlist.channel_id,
+        actorId,
+        "Only channel creators and admins can manage the queue"
+      );
+    }
+  }
   const track = await get("SELECT position FROM tracks WHERE id = ?", [trackId]);
   if (!track) return;
   await run("DELETE FROM tracks WHERE id = ?", [trackId]);
@@ -767,7 +899,11 @@ export const deleteTrackFromQueue = async ({ trackId, playlistId }) => {
   );
 };
 
-export const moveTrack = async ({ trackId, newPosition }) => {
+export const moveTrack = async ({
+  trackId,
+  newPosition,
+  actorId = null,
+}) => {
   const track = await get(
     "SELECT position, playlist_id FROM tracks WHERE id = ?",
     [trackId]
@@ -776,6 +912,19 @@ export const moveTrack = async ({ trackId, newPosition }) => {
   const currentPosition = Number(track.position);
   const targetPosition = Number(newPosition);
   const playlistId = Number(track.playlist_id);
+  if (actorId) {
+    const playlist = await get(
+      "SELECT channel_id FROM playlists WHERE id = ?",
+      [playlistId]
+    );
+    if (playlist) {
+      await assertCanManage(
+        playlist.channel_id,
+        actorId,
+        "Only channel creators and admins can manage the queue"
+      );
+    }
+  }
   if (currentPosition === targetPosition) return;
 
   if (currentPosition > targetPosition) {
@@ -795,48 +944,122 @@ export const moveTrack = async ({ trackId, newPosition }) => {
   ]);
 };
 
-export const playNextTrack = async ({ channelId, userId }) => {
+export const playNextTrack = async ({
+  channelId,
+  userId,
+  endedTrackId = null,
+}) => {
+  await ensureLoopModeColumn();
   const channelRow = await get("SELECT * FROM channels WHERE id = ?", [
     channelId,
   ]);
-  if (!channelRow || !channelRow.track_id) return;
+  if (!channelRow || !channelRow.track_id) return null;
+  const currentChannel = mapChannel(channelRow);
 
-  const member = userId
-    ? await get(
-        "SELECT id FROM members WHERE user_id = ? AND channel_id = ?",
-        [userId, channelId]
-      )
-    : true;
-  if (!member) return;
+  if (
+    endedTrackId !== null &&
+    Number(channelRow.track_id) !== Number(endedTrackId)
+  ) {
+    return { channel: currentChannel, track: null, changed: false };
+  }
+
+  if (userId) {
+    await assertCanManage(
+      channelId,
+      userId,
+      "Only channel creators and admins can control playback"
+    );
+  }
 
   const currentTrack = await get("SELECT * FROM tracks WHERE id = ?", [
     channelRow.track_id,
   ]);
-  if (!currentTrack) return;
+  if (!currentTrack) return null;
+
+  const loopMode = currentChannel.loop_mode || "off";
+  if (loopMode === "one") {
+    const result = await run(
+      "UPDATE channels SET position = 0, is_playing = 1, start_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND track_id = ? RETURNING *",
+      [channelId, currentTrack.id]
+    );
+    const row =
+      plainRows(result)[0] ||
+      (await get("SELECT * FROM channels WHERE id = ?", [channelId]));
+    return {
+      channel: mapChannel(row),
+      track: mapTrack(currentTrack),
+      changed: Boolean(plainRows(result)[0]),
+    };
+  }
 
   await run("UPDATE tracks SET is_played = 1 WHERE id = ?", [currentTrack.id]);
 
-  const nextTrack = await get(
+  let nextTrack = await get(
     "SELECT * FROM tracks WHERE playlist_id = ? AND position = ? LIMIT 1",
     [currentTrack.playlist_id, Number(currentTrack.position) + 1]
   );
-  if (nextTrack) {
-    await run(
-      "UPDATE channels SET track_id = ?, position = 0, is_playing = 1, start_at = ? WHERE id = ?",
-      [nextTrack.id, now(), channelId]
+  if (!nextTrack && loopMode === "all") {
+    nextTrack = await get(
+      "SELECT * FROM tracks WHERE playlist_id = ? ORDER BY position ASC, id ASC LIMIT 1",
+      [currentTrack.playlist_id]
     );
   }
+  if (!nextTrack) {
+    const result = await run(
+      "UPDATE channels SET position = 0, is_playing = 0, start_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND track_id = ? RETURNING *",
+      [channelId, currentTrack.id]
+    );
+    const row =
+      plainRows(result)[0] ||
+      (await get("SELECT * FROM channels WHERE id = ?", [channelId]));
+    return {
+      channel: mapChannel(row),
+      track: null,
+      changed: Boolean(plainRows(result)[0]),
+    };
+  }
+
+  const result = await run(
+    "UPDATE channels SET track_id = ?, position = 0, is_playing = 1, start_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND track_id = ? RETURNING *",
+    [nextTrack.id, channelId, currentTrack.id]
+  );
+  const updatedRow = plainRows(result)[0];
+  if (!updatedRow) {
+    const latest = await get("SELECT * FROM channels WHERE id = ?", [
+      channelId,
+    ]);
+    return { channel: mapChannel(latest), track: null, changed: false };
+  }
+  return {
+    channel: mapChannel(updatedRow),
+    track: mapTrack(nextTrack),
+    changed: true,
+  };
 };
 
-export const playQueuedTrack = async ({ channelId, trackId }) => {
-  await run(
-    "UPDATE channels SET track_id = ?, position = 0, start_at = ? WHERE id = ?",
-    [trackId, now(), channelId]
+export const playQueuedTrack = async ({
+  channelId,
+  trackId,
+  actorId = null,
+}) => {
+  await assertCanManage(
+    channelId,
+    actorId,
+    "Only channel creators and admins can control playback"
+  );
+  const result = await run(
+    "UPDATE channels SET track_id = ?, position = 0, is_playing = 1, start_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? RETURNING *",
+    [trackId, channelId]
   );
   await run("UPDATE tracks SET is_played = 1 WHERE id = ?", [trackId]);
+  const row =
+    plainRows(result)[0] ||
+    (await get("SELECT * FROM channels WHERE id = ?", [channelId]));
+  return mapChannel(row);
 };
 
 export const subscribeChannelState = async (channelId) => {
+  await ensureLoopModeColumn();
   const row = await get("SELECT * FROM channels WHERE id = ?", [channelId]);
   return mapChannel(row);
 };

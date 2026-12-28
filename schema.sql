@@ -20,8 +20,12 @@ CREATE TABLE IF NOT EXISTS channels (
   duration REAL,
   start_at TEXT,
   track_id INTEGER,
-  playlist_id INTEGER
+  playlist_id INTEGER,
+  loop_mode TEXT NOT NULL DEFAULT 'off' CHECK (loop_mode IN ('off', 'one', 'all'))
 );
+
+-- Migration for existing databases created before loop_mode was added:
+-- ALTER TABLE channels ADD COLUMN loop_mode TEXT NOT NULL DEFAULT 'off';
 
 CREATE TABLE IF NOT EXISTS members (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
